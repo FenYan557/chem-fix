@@ -49,7 +49,7 @@
         --backbone-run configs/backbone_12L_d768 --backbone-ema none \
         --out-dir runs/full_pcq_pairs \
         --set-train total_steps=100000 --set-train warmup_steps=2000 \
-        --set-train amp=bf16 --set-train batch_size=64
+        --set-train amp=bf16 --set-train batch_size=32
 
 pairs 模式自动生效的协议：纯 RDKit 输入课程（label_prob=mid_prob=0，§7.3）、
 standardizer 直接从 `targets.npy` 拟合（gap 已统一 meV）、basin 标签监督 +
@@ -57,9 +57,10 @@ tau_err 逐成分诊断。模型/训练/损失配置读自 `--backbone-run`（�
 `configs/backbone_12L_d768` = 生产骨干 12L/d768 配置）；`--backbone-ema none`
 为冷启动；要热启动就给骨干 ema 权重路径（缺键校验只允许修正头）。
 
-显存账（实测 3090/A100）：354M 参数 ≈ **7.2GB 恒定**（参数+梯度+Adam+EMA）
-+ 激活随 batch 增长（QM9 级分子 batch 32 约 3-4GB，bf16）。40GB 卡从容；
-24GB 卡建议 batch ≤16 + `--set-model gradient_checkpointing=true`；
+显存账（实测）：354M 参数 ≈ **7.2GB 恒定**（参数+梯度+Adam+EMA）+ 激活随
+batch/分子大小增长。A100-40GB 实测 PCQ pairs 全流水 batch 32 bf16 **峰值
+35.5GiB**（吞吐 13 mol/s）——40GB 卡就按 batch 32，不要再大；QM9 小分子可
+略宽。24GB 卡建议 batch ≤16 + `--set-model gradient_checkpointing=true`；
 `--detach-inter-rounds` 只作显存兜底（砍跨轮梯度，§6.5，生产不建议）。
 
 ### 全量实验矩阵（建议顺序）

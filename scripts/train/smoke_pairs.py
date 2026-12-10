@@ -118,7 +118,9 @@ def main(argv=None):
     dtau_max = max(float(d.detach().abs().max()) for d in dtau_rounds)
     pos_drift = float((pos_rounds[-1] - b0["pos"].float()).abs().max())
     check("zero-init dtau==0", dtau_max == 0.0, f"max={dtau_max:.2e}")
-    check("zero-init pos 恒等", pos_drift < 1e-6, f"drift={pos_drift:.2e}")
+    # 容差 1e-5：A100/H100 默认 TF32 matmul，fp32 前向也有 ~1e-6 级漂移；
+    # 该检查意图是"零初始化头 = 恒等映射"的功能性验证，非数值精度审计
+    check("zero-init pos 恒等", pos_drift < 1e-5, f"drift={pos_drift:.2e}")
     check("basin 头 refine_logits 在位",
           bool(head_rounds) and "refine_logits" in head_rounds[-1])
     check("终态前向 prop 有限", bool(torch.isfinite(out["prop"]).all()))
