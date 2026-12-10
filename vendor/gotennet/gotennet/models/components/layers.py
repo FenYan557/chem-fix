@@ -12,7 +12,11 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch import nn as nn
 from torch.nn.init import constant_, xavier_uniform_
-from torch_cluster import radius_graph
+try:
+    from torch_cluster import radius_graph
+except (ImportError, OSError):  # fork 回退：缺包或预编译 wheel 与
+    # 系统 glibc 不符（服务器 GLIBC_2.32 教训）时用纯 PyTorch 实现
+    from gotennet.models.components.radius_graph_native import radius_graph
 from torch_geometric.nn import MessagePassing
 from torch_geometric.nn.inits import glorot_orthogonal
 

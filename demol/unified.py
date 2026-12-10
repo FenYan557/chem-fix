@@ -45,6 +45,7 @@ from .geomhead import (
     PLANE_RING,
     PLANE_SP2SP3,
     PLANE_SPSP,
+    default_centers,
     masked_basin_ce,
     valid_class_mask,
 )
@@ -313,6 +314,10 @@ class UnifiedTrainer(Trainer):
         )
         if use_basin:
             return self._basin_geometry_loss(plan, head_rounds)
+        if pos_dft is None:
+            raise RuntimeError(
+                "几何监督退回 τ-MSE 路径需要 pos_dft；pairs 协议（无 DFT 坐标）"
+                "应始终命中 basin 标签路径——检查 plan 是否带 quad_basin")
         with torch.no_grad():
             lab = batch_internal_coords(pos_dft, plan)
         total = pos_dft.new_zeros((), dtype=pos_rounds[-1].dtype)
@@ -350,20 +355,41 @@ class UnifiedTrainer(Trainer):
     def _geom_parts_by_type(
         self,
         pos_final: torch.Tensor,
-        pos_dft: torch.Tensor,
+        pos_dft: torch.Tensor | None,
         plan: dict[str, torch.Tensor],
     ) -> dict[str, float]:
         """逐成分面角误差（度）——eval 日志硬要求（v4.4 ②）：
-        末轮 τ 对 DFT τ 的有向圆弧残差，按 ①/②③/④ 分开记账。"""
+        末轮 τ 对 DFT τ 的有向圆弧残差，按 ①/②③/④ 分开记账。
+
+        ``pos_dft=None``（pairs 协议，无 DFT 坐标）时 τ_DFT 由 plan 的
+        预计算标签重建：τ_DFT = μ_{c*} + δ_true（弧度，quad_basin/quad_delta）。
+        """
         with torch.no_grad():
             cos_p, sin_p = batch_torsion_cossin(pos_final, plan["quads"])
-            cos_d, sin_d = batch_torsion_cossin(pos_dft.float(), plan["quads"])
+            if pos_dft is not None:
+                cos_d, sin_d = batch_torsion_cossin(
+                    pos_dft.float(), plan["quads"])
+            else:
+                basin = plan["quad_basin"].long()
+                # 宽度须容纳最大盆地数（②③ 三盆地），不能只按批内标签峰值
+                nc = max(3, int(basin.max().item())) \
+                    if bool((basin > 0).any()) else 3
+                centers = default_centers(
+                    plan["quad_type"].long(), plan.get("quad_ring"),
+                    nc, device=basin.device, dtype=torch.float32)
+                mu = centers.gather(
+                    -1, basin.clamp_min(0).unsqueeze(-1)).squeeze(-1)
+                tau_d_lab = mu + plan["quad_delta"].float()
+                cos_d, sin_d = torch.cos(tau_d_lab), torch.sin(tau_d_lab)
             tau_p = torch.atan2(sin_p, cos_p)
             tau_d = torch.atan2(sin_d, cos_d)
             err = torch.rad2deg(
                 torch.atan2(torch.sin(tau_p - tau_d),
                             torch.cos(tau_p - tau_d))).abs()
             m = plan["quad_mask"].bool()
+            if pos_dft is None:
+                # 标签重建路径：无盆地标签（−1）的单位 τ_DFT 无意义，掩掉
+                m = m & (plan["quad_basin"].long() > 0)
             pt = plan.get("quad_type")
             out: dict[str, float] = {}
             groups = {"conj": [PLANE_CONJ], "spsp": [PLANE_SPSP, PLANE_SP2SP3],
@@ -387,13 +413,35 @@ class UnifiedTrainer(Trainer):
         self.model.train()
         batch = self.to_device(batch)
         plan = batch.pop("plan")
-        pos_dft = batch.pop("pos_dft").float()
+        # pairs 协议（§7.3 纯 RDKit 输入）没有 DFT 坐标：pos_dft 缺席或全零
+        # 占位（PairsDataset/coupled_collate），一律视为 None——几何监督走
+        # plan 预计算的 basin/delta 标签路径。
+        pos_dft = batch.pop("pos_dft", None)
+        if pos_dft is not None:
+            pos_dft = pos_dft.float()
+            if not bool(pos_dft.abs().sum() > 0.0):
+                pos_dft = None
         batch = {**batch, "targets": self.normalize_targets(batch["targets"])}
         atom_mask = batch["atom_mask"].bool()
 
-        # 课程采样含 SVD，不进 autocast（fp32）
-        batch["pos"] = sample_curriculum(
-            batch["pos"].float(), pos_dft, atom_mask, self.curriculum)
+        cur = self.curriculum
+        if cur.label_prob == 0.0 and cur.mid_prob == 0.0:
+            # §7.3 课程定稿：训练输入 100% = RDKit best-of-16 构象，跳过
+            # Uni-Mol+ 混合课程（其 SVD/噪声在该协议下恒等无用）。零质心
+            # 与 sample_curriculum 出口口径一致。
+            pos = batch["pos"].float()
+            w = atom_mask.unsqueeze(-1).to(pos.dtype)
+            cen = (pos * w).sum(dim=1, keepdim=True) / \
+                w.sum(dim=1, keepdim=True).clamp_min(1.0)
+            batch["pos"] = (pos - cen) * w
+        else:
+            if pos_dft is None:
+                raise ValueError(
+                    "混合课程（label_prob/mid_prob>0）需要 pos_dft；"
+                    "pairs 协议请设 label_prob=0、mid_prob=0")
+            # 课程采样含 SVD，不进 autocast（fp32）
+            batch["pos"] = sample_curriculum(
+                batch["pos"].float(), pos_dft, atom_mask, cur)
         pos0 = batch["pos"]          # r=0 校准头的输入构象（课程后）
 
         with torch.autocast(
@@ -511,13 +559,22 @@ class UnifiedTrainer(Trainer):
                     and bool(plan["quad_mask"].any())
                     and float(pos_dft.abs().sum()) > 0.0
                 )
+                parts_t: dict[str, float] = {}
                 if has_dft:
                     parts_t = self._geom_parts_by_type(
                         pos_rounds[-1], pos_dft.float(), plan)
-                    for k, v in parts_t.items():
-                        grp = k.rsplit("_", 1)[-1]
-                        tau_err[grp][0] += v * 1.0
-                        tau_err[grp][1] += 1
+                elif (bool(plan["quad_mask"].any())
+                      and "quad_basin" in plan
+                      and bool((plan["quad_basin"] >= 0).any())):
+                    # pairs 协议：无 DFT 坐标，τ_DFT 由 plan 盆地标签重建，
+                    # tau_err 逐成分记账不缺位（v4.4 硬要求②）
+                    parts_t = self._geom_parts_by_type(
+                        pos_rounds[-1], None, plan)
+                for k, v in parts_t.items():
+                    grp = k.rsplit("_", 1)[-1]
+                    tau_err[grp][0] += v * 1.0
+                    tau_err[grp][1] += 1
+                if has_dft:
                     # r=0 校准头读出（同 ckpt r0-vs-r3 机制门自检的 eval 侧）
                     aa0 = aa_mask_from_pos(batch["pos"].float(),
                                            batch["bond_gt"].bool(), atom_mask)

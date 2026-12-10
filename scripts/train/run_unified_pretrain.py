@@ -90,9 +90,11 @@ def _load_backbone_run(run_dir: str) -> tuple[DeMolConfig, TrainConfig, LossConf
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data-mode", choices=("qm9", "pcq"), default="qm9",
+    ap.add_argument("--data-mode", choices=("qm9", "pcq", "pairs"), default="qm9",
                     help="qm9 = rdkit8 多构象 + DFT cache（原始门控）；"
-                         "pcq = chemberta-132k 原子对齐配对（pairs132k，目标域）")
+                         "pcq = chemberta-132k 原子对齐配对（pairs132k，目标域）；"
+                         "pairs = 阶段 0b pairs_to_cache 产物（无 DFT，"
+                         "强制 label/mid=0 纯 RDKit 课程，§7.3）")
     ap.add_argument("--cache", default=None,
                     help="训练输入 cache（默认按 data-mode："
                          "qm9=data/qm9_m3d_rdkit8_full，pcq=data/pcq_cache_pairs132k）")
@@ -175,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.val_cache is None:
             args.val_cache = "data/pcq_cache_v2"
         args.val_plans = args.val_plans or "data/pcq_cache_v2_plans"
+    elif args.data_mode == "pairs":
+        args.cache = args.cache or "data/qm9_pairs_cache"
+        args.plans = args.plans or "data/qm9_pairs_plans"
     else:
         args.cache = args.cache or "data/qm9_m3d_rdkit8_full"
         args.dft_cache = args.dft_cache or "data/qm9_m3d_cache"
@@ -205,6 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     })
     curriculum = CurriculumConfig(
         label_prob=args.label_prob, mid_prob=args.mid_prob, noise=args.noise)
+    if args.data_mode == "pairs" and (
+            curriculum.label_prob > 0 or curriculum.mid_prob > 0):
+        # §7.3：pairs 数据无 DFT 坐标，课程必须 100% 纯 RDKit 输入
+        curriculum.label_prob = 0.0
+        curriculum.mid_prob = 0.0
+        print("[warn] pairs 模式强制 label_prob=mid_prob=0（无 pos_dft，§7.3）",
+              flush=True)
 
     # ---- DDP 初始化（与 run_common.build_run 同协议）----------------------
     rank = int(os.environ.get("RANK", "0"))
@@ -314,6 +326,14 @@ def main(argv: list[str] | None = None) -> int:
                 valid_plans=args.val_plans,
                 valid_subset=args.val_subset,
             )
+        elif args.data_mode == "pairs":
+            from demol.pairs import build_pairs_loaders
+            datasets, loaders = build_pairs_loaders(
+                args.cache, args.plans,
+                batch_size=train_cfg.batch_size,
+                num_workers=train_cfg.num_workers,
+                seed=train_cfg.seed, rank=rank, world_size=world_size,
+            )
         else:
             datasets, loaders = build_coupled_loaders(
                 args.cache, args.dft_cache, args.plans,
@@ -329,9 +349,20 @@ def main(argv: list[str] | None = None) -> int:
                    f"plans={args.val_plans}（目标分布，12-03 用户拍板）"
                    if use_pcq_valid else "pairs132k 行位次切片"))
 
-        # standardizer 复用骨干 run 的（同数据同 targets，保证与对照同口径）
+        # standardizer 复用骨干 run 的（同数据同 targets，保证与对照同口径）；
+        # pairs 模式无骨干 run 依赖，直接从 targets.npy 拟合（NaN 安全，
+        # 全 NaN 列退化 (0,1) 占位、被 property_loss 掩码）
         std_path = os.path.join(args.backbone_run, "standardizer.json")
-        standardizer = TargetStandardizer.load(std_path)
+        if args.data_mode == "pairs":
+            import numpy as _np
+            _targets = _np.load(os.path.join(args.cache, "targets.npy"))
+            standardizer = TargetStandardizer.fit(_targets)
+            del _targets
+            log(f"[info] standardizer <- pairs targets.npy 拟合: "
+                f"col{GAP_INDEX}(gap) mean={standardizer.mean[GAP_INDEX]:.1f} "
+                f"std={standardizer.std[GAP_INDEX]:.1f} meV")
+        else:
+            standardizer = TargetStandardizer.load(std_path)
         if args.data_mode == "pcq":
             # PCQ gap 分布与 QM9 不同：col GAP_INDEX 换成 PCQ 统计
             # （cache_stats.json 单位 eV -> x1000 转 meV，与骨干同单位）；
@@ -347,23 +378,30 @@ def main(argv: list[str] | None = None) -> int:
         standardizer.save(os.path.join(args.out_dir, "standardizer.json"))
 
         model = DeMol(model_cfg)
-        ema_path = args.backbone_ema or os.path.join(
-            args.backbone_run, "ema_best40k.pt")
-        missing, unexpected = model.load_pretrained(ema_path, strict=False)
-        # missing 必须恰好 = 修正头（+ 可选 Δ 条件化投影）的键，多一个都说明
-        # 骨干结构和 ckpt 对不上（§36 Frankenstein 事故的防线）
-        # 修正头及 §6.2 注入模块的键（basin 臂 refine_basin.*；cont 臂
-        # refine_dtau.*；内坐标注入 bond_ic_proj./basis_tors_sin.*；
-        # Δ 条件化 delta_cond_proj.*）——多一个都说明骨干和 ckpt 对不上
-        allowed = ("refine_dtau.", "refine_basin.", "delta_cond_proj.",
-                   "bond_ic_proj.", "basis_tors_sin.")
-        bad = [k for k in missing if not k.startswith(allowed)]
-        if bad:
-            raise SystemExit(f"[err ] warm start 缺键超出修正头范围: {bad[:5]}")
-        if unexpected:
-            raise SystemExit(f"[err ] warm start 多出未知键: {unexpected[:5]}")
-        log(f"[info] 骨干 warm start <- {ema_path} "
-            f"(missing={len(missing)} 全是修正头, unexpected=0)")
+        _cold_start = (args.backbone_ema is not None
+                       and args.backbone_ema.lower() == "none")
+        if not _cold_start:
+            ema_path = args.backbone_ema or os.path.join(
+                args.backbone_run, "ema_best40k.pt")
+            missing, unexpected = model.load_pretrained(ema_path, strict=False)
+            # missing 必须恰好 = 修正头（+ 可选 Δ 条件化投影）的键，多一个都
+            # 说明骨干结构和 ckpt 对不上（§36 Frankenstein 事故的防线）
+            # 修正头及 §6.2 注入模块的键（basin 臂 refine_basin.*；cont 臂
+            # refine_dtau.*；内坐标注入 bond_ic_proj./basis_tors_sin.*；
+            # Δ 条件化 delta_cond_proj.*）——多一个都说明骨干和 ckpt 对不上
+            allowed = ("refine_dtau.", "refine_basin.", "delta_cond_proj.",
+                       "bond_ic_proj.", "basis_tors_sin.")
+            bad = [k for k in missing if not k.startswith(allowed)]
+            if bad:
+                raise SystemExit(
+                    f"[err ] warm start 缺键超出修正头范围: {bad[:5]}")
+            if unexpected:
+                raise SystemExit(
+                    f"[err ] warm start 多出未知键: {unexpected[:5]}")
+            log(f"[info] 骨干 warm start <- {ema_path} "
+                f"(missing={len(missing)} 全是修正头, unexpected=0)")
+        else:
+            log("[info] warm start 关闭（--backbone-ema none）：冷启动训练")
 
         target_names = tuple(TARGET_NAMES[i] for i in loss_cfg.target_indices)
         trainer = UnifiedTrainer(
