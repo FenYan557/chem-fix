@@ -46,14 +46,16 @@
 
     torchrun --nproc_per_node=2 --master_port=29573 scripts/train/run_unified_pretrain.py \
         --data-mode pairs --cache data/pcq_pairs_cache --plans data/pcq_pairs_plans \
-        --backbone-ema none --out-dir runs/full_pcq_pairs \
+        --backbone-run configs/backbone_12L_d768 --backbone-ema none \
+        --out-dir runs/full_pcq_pairs \
         --set-train total_steps=100000 --set-train warmup_steps=2000 \
         --set-train amp=bf16 --set-train batch_size=64
 
 pairs 模式自动生效的协议：纯 RDKit 输入课程（label_prob=mid_prob=0，§7.3）、
 standardizer 直接从 `targets.npy` 拟合（gap 已统一 meV）、basin 标签监督 +
-tau_err 逐成分诊断。`--backbone-ema none` 为冷启动；要热启动就给骨干
-ema 权重路径（缺键校验只允许修正头）。
+tau_err 逐成分诊断。模型/训练/损失配置读自 `--backbone-run`（仓库内置
+`configs/backbone_12L_d768` = 生产骨干 12L/d768 配置）；`--backbone-ema none`
+为冷启动；要热启动就给骨干 ema 权重路径（缺键校验只允许修正头）。
 
 显存账（实测 3090/A100）：354M 参数 ≈ **7.2GB 恒定**（参数+梯度+Adam+EMA）
 + 激活随 batch 增长（QM9 级分子 batch 32 约 3-4GB，bf16）。40GB 卡从容；

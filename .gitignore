@@ -3,8 +3,9 @@ __pycache__/
 *.pyo
 .ipynb_checkpoints/
 
-# 运行产物（checkpoint / 日志大文件不进仓库）
-runs/
+# 运行产物（checkpoint / 日志大文件不进仓库；保留 runs/ 下的脚本入库）
+runs/*.log
+runs/*/
 *.pt
 *.pth
 *.npz

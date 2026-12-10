@@ -1,0 +1,98 @@
+{
+  "model": {
+    "n_layers": 8,
+    "d_atom": 768,
+    "d_bond": 768,
+    "n_heads": 8,
+    "n_kernels": 128,
+    "kernel_width": 10.0,
+    "ffn_mult": 1,
+    "dropout_input": 0.0,
+    "dropout_attn": 0.1,
+    "dropout_hidden": 0.0,
+    "pre_ln": true,
+    "spd_buckets": 17,
+    "n_atom_types": 14,
+    "n_bond_types": 5,
+    "atom_field_sizes": [
+      15,
+      8,
+      4,
+      6,
+      6,
+      3,
+      3
+    ],
+    "bond_field_sizes": [
+      5,
+      3,
+      3,
+      15,
+      15
+    ],
+    "n_targets": 12,
+    "per_head_bias": true,
+    "share_structure_encoding": false,
+    "share_cross_encoding": true,
+    "use_endpoint_bias": true,
+    "gradient_checkpointing": false,
+    "pool_modes": [
+      "mean",
+      "sum"
+    ],
+    "cross_ffn": true,
+    "bond_head_rank": 0,
+    "coord_target": "delta",
+    "bond_threshold_alpha": 1.15
+  },
+  "train": {
+    "lr": 0.0003,
+    "weight_decay": 0.0,
+    "betas": [
+      0.9,
+      0.999
+    ],
+    "eps": 1e-08,
+    "grad_clip": 5.0,
+    "total_steps": 40000,
+    "warmup_steps": 2000,
+    "min_lr_ratio": 0.0,
+    "batch_size": 128,
+    "num_workers": 20,
+    "accum_steps": 2,
+    "mask_ratio": 0.15,
+    "coord_noise": 0.1,
+    "pair_distill_w": 0.0,
+    "pair_distill_target": 7,
+    "ema_decay": 0.999,
+    "amp": "bf16",
+    "early_stop_patience": 0,
+    "seed": 42,
+    "out_dir": "runs/pretrain_rdkit8_gaponly_L8",
+    "log_every": 200,
+    "eval_every": 500,
+    "save_every": 1000
+  },
+  "loss": {
+    "w_prop": 1.0,
+    "w_mask": 1.0,
+    "w_coord": 1.0,
+    "w_bond": 1.0,
+    "prop_mode": "mae",
+    "target_indices": [
+      4
+    ],
+    "target_weights": [
+      1.0
+    ],
+    "bond_pos_weight": 0.0,
+    "coord_mode": "delta"
+  },
+  "stage": "pretrain",
+  "environment": {
+    "torch": "2.9.1+cu128",
+    "device": "cuda:0",
+    "cuda_available": true
+  },
+  "cache_dir": "/home/donghui/yangsensen/chem-lora/demol_qm9/data/qm9_m3d_rdkit8_full"
+}
