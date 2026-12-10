@@ -39,6 +39,11 @@ class PairsDataset(QM9Dataset):
             raise ValueError(
                 f"计划行数 {n_planned} != cache 行数 {n_cache}："
                 f"{plan_dir} 与 {cache_dir} 不是同一次 pairs_to_cache 的产物")
+        if not np.array_equal(np.asarray(self.plans["n_atoms"]),
+                              np.diff(np.asarray(self.arrays["atom_offsets"]))):
+            raise ValueError(
+                "plan n_atoms 与 cache atom_offsets 逐行不一致："
+                "cache/plans 来自不同转换轮次或被污染")
 
     def close(self) -> None:
         super().close()
@@ -99,4 +104,14 @@ def build_pairs_loaders(
         "val": torch.utils.data.DataLoader(
             datasets["val"], batch_size=batch_size, shuffle=False, **common),
     }
+    if len(datasets["val"]) == 0:
+        # 小 cache（--limit 调试集）split 全 train -> 空 val 会崩 evaluate：
+        # 退回 train 做冒烟级评估（docstring 承诺的兜底，见上）
+        datasets["val"] = datasets["train"]
+        loaders["val"] = torch.utils.data.DataLoader(
+            datasets["val"], batch_size=batch_size, shuffle=False, **common)
+    # pairs 无独立 test 分段：test 别名 val（与 pcqpair 的 {val: ds, test: ds}
+    # 别名兜底一致；run_unified_pretrain 的终态评估固定遍历 val/test）
+    datasets["test"] = datasets["val"]
+    loaders["test"] = loaders["val"]
     return datasets, loaders

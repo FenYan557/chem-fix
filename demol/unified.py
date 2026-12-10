@@ -293,7 +293,7 @@ class UnifiedTrainer(Trainer):
     def _geometry_loss(
         self,
         pos_rounds: list[torch.Tensor],
-        pos_dft: torch.Tensor,
+        pos_dft: torch.Tensor | None,
         plan: dict[str, torch.Tensor],
         head_rounds: list[dict[str, torch.Tensor]] | None = None,
     ) -> torch.Tensor:
@@ -305,11 +305,14 @@ class UnifiedTrainer(Trainer):
         plan 离线预计算）。逐面类型记账返回在 parts（eval 日志硬要求）。
         只留 tau 项（torsions_only 结论，§38：r/θ 监督信号≈0）。
         """
+        if not pos_rounds:
+            # n_rounds=0（T0 消融臂）：无修正轮 -> 无几何损失
+            return plan["quad_mask"].new_zeros((), dtype=torch.float32)
         labels = plan.get("quad_basin")
         use_basin = (
             head_rounds
             and labels is not None
-            and bool((labels >= 0).any())
+            and bool((labels > 0).any())  # 标签 1 基（0=stay 槽、-1=无标签）
             and any("refine_logits" in h for h in head_rounds)
         )
         if use_basin:
@@ -337,7 +340,7 @@ class UnifiedTrainer(Trainer):
         # 盆地数入参，返回 C+1 宽
         valid = valid_class_mask(
             plane_type, head_rounds[0]["refine_logits"].shape[-1] - 1)
-        unit_mask = plan["quad_mask"].bool() & (plan["quad_basin"] >= 0)
+        unit_mask = plan["quad_mask"].bool() & (plan["quad_basin"] > 0)
         total = head_rounds[0]["refine_logits"].sum() * 0.0
         n_r = 0
         for h in head_rounds:
@@ -560,16 +563,18 @@ class UnifiedTrainer(Trainer):
                     and float(pos_dft.abs().sum()) > 0.0
                 )
                 parts_t: dict[str, float] = {}
+                # n_rounds=0（T0 臂）时无修正轮：末态坐标 = 输入坐标
+                pos_final = pos_rounds[-1] if pos_rounds else batch["pos"]
                 if has_dft:
                     parts_t = self._geom_parts_by_type(
-                        pos_rounds[-1], pos_dft.float(), plan)
+                        pos_final, pos_dft.float(), plan)
                 elif (bool(plan["quad_mask"].any())
                       and "quad_basin" in plan
-                      and bool((plan["quad_basin"] >= 0).any())):
+                      and bool((plan["quad_basin"] > 0).any())):
                     # pairs 协议：无 DFT 坐标，τ_DFT 由 plan 盆地标签重建，
                     # tau_err 逐成分记账不缺位（v4.4 硬要求②）
                     parts_t = self._geom_parts_by_type(
-                        pos_rounds[-1], None, plan)
+                        pos_final, None, plan)
                 for k, v in parts_t.items():
                     grp = k.rsplit("_", 1)[-1]
                     tau_err[grp][0] += v * 1.0

@@ -380,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         model = DeMol(model_cfg)
         _cold_start = (args.backbone_ema is not None
                        and args.backbone_ema.lower() == "none")
+        ema_path = None  # 冷启动时保持 None；save_run_config 处按条件取 abspath
         if not _cold_start:
             ema_path = args.backbone_ema or os.path.join(
                 args.backbone_run, "ema_best40k.pt")
@@ -455,7 +456,8 @@ def main(argv: list[str] | None = None) -> int:
                 "n_rounds": args.rounds,
                 "geom_w0": args.geom_w0, "geom_w1": args.geom_w1,
                 "backbone_run": os.path.abspath(args.backbone_run),
-                "backbone_ema": os.path.abspath(ema_path),
+                "backbone_ema": (os.path.abspath(ema_path)
+                                 if ema_path else None),
             })
 
         if args.resume:

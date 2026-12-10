@@ -196,6 +196,12 @@ def main(argv=None):
     check("evaluate tau_err 标签路记账", bool(tau_keys),
           ",".join(tau_keys))
 
+    # 生产尺寸下先释放第 3 段 trainer（参数+梯度+Adam+EMA ~7GB 恒定），
+    # 否则与 trainer2 双份驻留，24GB 卡必 OOM
+    del trainer
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     # ---- 5. checkpoint 环回 ----
     ckpt = os.path.join(args.out_dir, "last.pt")
     check("last.pt 已写出", os.path.exists(ckpt))
