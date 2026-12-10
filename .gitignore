@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+
+# 运行产物（checkpoint / 日志大文件不进仓库）
+runs/
+*.pt
+*.pth
+*.npz
+*.npy
+*.parquet
+
+# 大体积数据缓存（保留 smoke 级 jsonl.gz 作回归基线）
+data/cache*/
+data/pcq_cache*/
+data/qm9*/
+data/m3d_cache*/
+
+# 系统垃圾
+Thumbs.db
+.DS_Store

@@ -1,0 +1,46 @@
+{
+  "n_mapped": 294,
+  "rmsd_A": {
+    "mean": 1.0261,
+    "median": 1.0125,
+    "p90": 2.0265
+  },
+  "bond_len_mae_A": {
+    "mean": 0.0238,
+    "median": 0.0171,
+    "p90": 0.0441
+  },
+  "angle_mae_sp2_deg": {
+    "mean": 2.2352,
+    "median": 1.7174,
+    "p90": 4.6285
+  },
+  "angle_mae_sp3_deg": {
+    "mean": 2.4003,
+    "median": 2.0332,
+    "p90": 5.0263
+  },
+  "angle_mae_other_deg": {
+    "mean": 0.2167,
+    "median": 0.0,
+    "p90": 0.0
+  },
+  "torsion_mae_deg": {
+    "mean": 47.1911,
+    "median": 43.4945,
+    "p90": 99.106
+  },
+  "n_multi_iso": 224,
+  "n_iso_truncated": 0,
+  "source": "m3d",
+  "n_conf": 16,
+  "n_fail": 6,
+  "fail_examples": [
+    "120: skeleton too small",
+    "121: skeleton too small",
+    "130: skeleton too small",
+    "107: heavy-atom count mismatch (4 vs 5)",
+    "142: skeleton too small",
+    "108: heavy-atom count mismatch (4 vs 5)"
+  ]
+}
