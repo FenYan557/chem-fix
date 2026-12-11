@@ -63,16 +63,24 @@ PLANE_SP2SP3 = 3  # ③ sp²-sp³ 混合面间（残差最大）
 PLANE_RING = 4    # ④ 饱和环褶皱（虚拟对角键轴）
 N_PLANE_TYPES = 4
 
-# 每类面的盆地中心（弧度）。① toward=共面 / away=⊥；②③ 丁烷型；
-# ④ 按环尺寸查 RING_PUCKER_CENTERS_DEG（环褶皱上/下半角）。
+# 每类面的盆地中心（弧度）。**2026-12-11 数据校准版**（basin_calib 对
+# QM9 16.6 万 + PCQ 1185 万平面的 τ_DFT 圆周统计，见
+# scripts/eval/basin_calib*.py 与 runs/basin_calib_*.json）：
+#   ① 共轭面：真实盆地是**顺式/反式两个平面态** {0°, 180°}（旧先验
+#     {0°, 90°} 错误——90° 是能垒不是盆地，曾致 ① 类约半数平面被错标）
+#   ② 丁烷型 staggered {180°, ±66°}（gauche 位阻外扩 6°，数据实测）
+#   ③ sp²-sp³ {180°, ±73°}（链式 sp3 侧，阱宽 ±33°；QM9 的甲基型
+#     0/±120 组分为少数族，服从全局表）
+#   ④ 按环尺寸查 RING_PUCKER_CENTERS_DEG（经验半角，平面=180° 口径）
 _BASIN_CENTERS = {
-    PLANE_CONJ: (0.0, math.pi / 2.0),
-    PLANE_SPSP: (math.pi, math.pi / 3.0, -math.pi / 3.0),
-    PLANE_SP2SP3: (math.pi, math.pi / 3.0, -math.pi / 3.0),
+    PLANE_CONJ: (0.0, math.pi),
+    PLANE_SPSP: (math.pi, math.radians(66.0), -math.radians(66.0)),
+    PLANE_SP2SP3: (math.pi, math.radians(73.0), -math.radians(73.0)),
 }
-# ④ 褶皱盆地中心幅度（度）：4 元环折叠角小、6/7 元环椅式大（可配置近似，
-# 精确中心由数据侧标签统计校准）
-RING_PUCKER_CENTERS_DEG = {4: 30.0, 5: 45.0, 6: 55.0, 7: 60.0}
+# ④ 褶皱盆地中心半角（度）：QM9+PCQ 一致经验值
+# （ring4≈20°、ring5≈25°、环己烷椅式 44°、ring7≈47°；旧先验 30/45/55/60
+# 系统性过估 1.5-1.7×）
+RING_PUCKER_CENTERS_DEG = {4: 20.0, 5: 25.0, 6: 44.0, 7: 47.0}
 RING_PUCKER_N_CLASSES = 2
 
 
