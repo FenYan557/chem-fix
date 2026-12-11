@@ -1,12 +1,12 @@
 {
   "model": {
-    "n_layers": 8,
+    "n_layers": 12,
     "d_atom": 768,
     "d_bond": 768,
     "n_heads": 8,
     "n_kernels": 128,
     "kernel_width": 10.0,
-    "ffn_mult": 1,
+    "ffn_mult": 4,
     "dropout_input": 0.0,
     "dropout_attn": 0.1,
     "dropout_hidden": 0.0,
