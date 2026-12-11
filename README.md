@@ -1,6 +1,7 @@
 # chem-fix
 
 > 全量一体化几何修正项目的工作区。设计文档：`docs/全量几何修正架构.md`（v4.1）。
+> **代码地图：`docs/CODEMAP.md`（找代码先看它）**。
 > 代码来源：`Chem-dbscan/demol_qm9` 中**在该架构思路下可复用**的部分；
 > 已证伪路线（TorsionGNN v1/v2、耦合修正器、TauNet 本体）与一次性诊断脚本未复制。
 
