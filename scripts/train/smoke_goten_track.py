@@ -30,7 +30,7 @@ import torch
 
 from demol.corrector import check_plan_order, collate_plans
 from demol.geomhead import PLANE_SPSP
-from demol.gotenet_track import (
+from goten.track import (
     GotenTrack,
     GotenTrackConfig,
     _fresh_backbone,

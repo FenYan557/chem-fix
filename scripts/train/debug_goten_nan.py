@@ -19,7 +19,7 @@ def stat(name, t):
 
 def main() -> int:
     from demol.pairs import build_pairs_loaders
-    from demol.gotenet_track import (
+    from goten.track import (
         GotenTrack, GotenTrackConfig, _fresh_backbone)
     from demol.icfeat import ATOM_IC_WIDTH
 

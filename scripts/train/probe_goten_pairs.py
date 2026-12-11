@@ -24,7 +24,7 @@ def main() -> int:
     ap.add_argument("--plans", default="data/pcq_pairs_plans")
     args = ap.parse_args()
 
-    from demol.gotenet_track import vendor_importable
+    from goten.track import vendor_importable
     if not vendor_importable():
         print("[SKIP] torch_geometric 不可用")
         return 2
@@ -45,7 +45,7 @@ def main() -> int:
     print("[PASS] pairs batch 键满足 GotenTrack 契约 "
           f"({'z' if 'z' in batch else 'atom_class'} 路径)")
 
-    from demol.gotenet_track import (
+    from goten.track import (
         GotenTrack, GotenTrackConfig, _fresh_backbone)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     from demol.icfeat import ATOM_IC_WIDTH
