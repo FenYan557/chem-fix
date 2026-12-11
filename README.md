@@ -51,6 +51,13 @@
         --set-train total_steps=100000 --set-train warmup_steps=2000 \
         --set-train amp=bf16 --set-train batch_size=32
 
+DDP 语义：`batch_size` 是**每卡**的，等效全局 batch = batch_size ×
+accum_steps × nproc；日志/检查点只由 rank 0 产出；单机直接 torchrun，
+多机另配 `--rdzv`。单卡退回 `python scripts/train/run_unified_pretrain.py ...`
+（同一入口自动退化成单进程）。DDP+bf16 双轨均实测：轨道 A 2 卡 torchrun
+20 步 + 终态评估通过；轨道 B `scripts/train/smoke_goten_ddp.py`（torchrun
+2 卡）11 项全绿（梯度同步逐位一致）。
+
 pairs 模式自动生效的协议：纯 RDKit 输入课程（label_prob=mid_prob=0，§7.3）、
 standardizer 直接从 `targets.npy` 拟合（gap 已统一 meV）、basin 标签监督 +
 tau_err 逐成分诊断。模型/训练/损失配置读自 `--backbone-run`（仓库内置
