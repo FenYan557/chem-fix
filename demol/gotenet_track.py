@@ -77,6 +77,25 @@ def _import_gotennet():
     return Distance, GotenNetWrapper
 
 
+def _fresh_backbone(n_atom_basis: int = 128, n_interactions: int = 4,
+                    n_ic_feats: int = 0, max_num_neighbors: int = 32):
+    """新建 GotenNet 骨干。
+
+    注意用内层 ``GotenNet`` 而不是 ``GotenNetWrapper``：GotenTrack 以
+    ``(z, edge_index, edge_diff, edge_vec, ic_feats=...)`` 直接调骨干，
+    这是 GotenNet.forward 的签名；wrapper 的 forward 是 mapping 风格，
+    且其内部 Distance 与 GotenTrack 自备的重复。另：vendor 版
+    GotenNet.__init__ 的 cutoff_fn 无默认值，必须显式给 CosineCutoff。
+    max_num_neighbors 参数仅为调用点兼容而保留（wrapper 层概念，这里不用）。
+    """
+    _import_gotennet()
+    from gotennet.models.components.layers import CosineCutoff
+    from gotennet.models.representation.gotennet import GotenNet
+    return GotenNet(
+        n_atom_basis=n_atom_basis, n_interactions=n_interactions,
+        n_ic_feats=n_ic_feats, cutoff_fn=CosineCutoff(cutoff=5.0))
+
+
 # atom_class（features.ATOM_VOCAB 序）-> 原子序数 Z；OTHER 占位 C
 _CLASS_TO_Z = (1, 6, 7, 8, 9, 6, 5, 14, 15, 16, 17, 35, 53, 34)
 
@@ -127,7 +146,13 @@ class GotenTrack(nn.Module):
 
     # -- helpers ------------------------------------------------------------
     def _flat(self, batch: dict[str, torch.Tensor]):
-        """dense batch -> (z_flat, pos_flat, batch_vec, dense pos, atom_mask)。"""
+        """dense batch -> 紧凑扁平 (z,pos,batch_vec)：只含真实原子。
+
+        必须把 padding 原子排除在半径图之外：padding 全挤在坐标原点，
+        会在 Distance 里产生大量"不同索引、零距离"的边，GotenNet.forward
+        里 edge_vec/r0 对非自环零长边是 0/0=NaN（只豁免了自环）。
+        返回 (z_flat[ΣN], pos_flat[ΣN,3], batch_vec[ΣN],  dense pos, atom_mask)。
+        """
         b, n, _ = batch["pos"].shape
         atom_mask = batch["atom_mask"].bool()
         pos = batch["pos"].float()
@@ -136,19 +161,21 @@ class GotenTrack(nn.Module):
         else:
             z = self.class_to_z[
                 batch["atom_class"].long().clamp(0, len(_CLASS_TO_Z) - 1)]
-        z_flat = z.reshape(-1) * atom_mask.reshape(-1).long()  # padding Z=0
-        pos_flat = pos.reshape(-1, 3)
+        z_flat = z[atom_mask]
+        pos_flat = pos[atom_mask]
         batch_vec = torch.arange(
-            b, device=pos.device).view(-1, 1).expand(b, n).reshape(-1)
+            b, device=pos.device).view(-1, 1).expand(b, n)[atom_mask]
         return z_flat, pos_flat, batch_vec, pos, atom_mask
 
-    def _ic_flat(self, pos, batch, plan):
+    def _ic_flat(self, pos, batch, plan, atom_mask=None):
         ic = atom_ic_features(
             pos, batch["bond_idx"].long(), batch["bond_mask"].bool(),
             batch["atom_mask"].bool(),
             quads=plan.get("quads"), quad_mask=plan.get("quad_mask"),
             n_rbf=self.cfg.n_ic_rbf)
-        return ic.reshape(-1, ic.shape[-1])
+        if atom_mask is None:
+            atom_mask = batch["atom_mask"].bool()
+        return ic[atom_mask]          # 紧凑 [ΣN, W]，与 _flat 对齐
 
     def _x_norms(self, X: torch.Tensor) -> torch.Tensor:
         """[ΣN, equi_dim, hidden] -> 各分量模长 [ΣN, equi_dim]（不变量）。"""
@@ -164,12 +191,12 @@ class GotenTrack(nn.Module):
         return acc / cnt.clamp_min(1.0).unsqueeze(-1)
 
     def _unpool(self, x_flat, batch):
-        """flat [ΣN, D] -> dense [B, N, D]（padding 位 0，调用方按 mask 消费）。"""
+        """紧凑 [ΣN_real, D] -> dense [B, N, D]（padding 位 0）。"""
         b, n = batch["atom_mask"].shape
         d = x_flat.shape[-1]
         out = x_flat.new_zeros(b, n, d)
-        mask = batch["atom_mask"].bool().reshape(-1)
-        out.reshape(b * n, d)[mask] = x_flat[mask]
+        mask = batch["atom_mask"].bool()
+        out[mask] = x_flat
         return out
 
     def _head_forward(self, h_d, xi_d, pos, batch, plan, gumbel_tau):
@@ -224,7 +251,7 @@ class GotenTrack(nn.Module):
         rounds = 0 if r0_only else n_rounds
         for r in range(rounds):
             edge_index, edge_diff, edge_vec = self.distance(pos_flat, batch_vec)
-            ic = self._ic_flat(pos, batch, plan)
+            ic = self._ic_flat(pos, batch, plan, atom_mask)
             h, X = self.backbone(
                 z_flat, edge_index, edge_diff, edge_vec, ic_feats=ic)
             h_d = self._unpool(h, batch)
@@ -233,7 +260,7 @@ class GotenTrack(nn.Module):
                 h_d, xi_d, pos, batch, plan, gumbel_tau)
             dtau = dtau.clamp(-self.max_dtau, self.max_dtau)
             pos = apply_corrections(pos, plan, {"dtau": dtau}, atom_mask)
-            pos_flat = pos.reshape(-1, 3)
+            pos_flat = pos[atom_mask]        # 紧凑表示：与 _flat 口径一致
             pos_rounds.append(pos)
             dtau_rounds.append(dtau)
             head_rounds.append(info)
@@ -242,10 +269,10 @@ class GotenTrack(nn.Module):
                 pos_flat = pos_flat.detach()
         # ---- 末轮（性质损失只算在末轮修正后几何上，§6.5）----
         edge_index, edge_diff, edge_vec = self.distance(pos_flat, batch_vec)
-        ic = self._ic_flat(pos, batch, plan)
+        ic = self._ic_flat(pos, batch, plan, atom_mask)
         h, X = self.backbone(
             z_flat, edge_index, edge_diff, edge_vec, ic_feats=ic)
-        xi = self._x_norms(X)
+        xi = self.x_inv(self._x_norms(X))   # 压缩到 d，与 prop_head(2d) 对齐
         graph = torch.cat([
             self._pool(h, batch_vec, pos.shape[0]),
             self._pool(xi, batch_vec, pos.shape[0]),
@@ -280,6 +307,5 @@ def build_goten_track(
             representation_ckpt, device=device, strict=False,
             n_ic_feats=n_ic)
     else:
-        backbone = GotenNetWrapper(
-            n_atom_basis=128, n_interactions=4, n_ic_feats=n_ic)
+        backbone = _fresh_backbone(n_ic_feats=n_ic)
     return GotenTrack(backbone, cfg)

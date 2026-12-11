@@ -33,6 +33,7 @@ from demol.geomhead import PLANE_SPSP
 from demol.gotenet_track import (
     GotenTrack,
     GotenTrackConfig,
+    _fresh_backbone,
     _import_gotennet,
     build_goten_track,
     vendor_importable,
@@ -88,12 +89,10 @@ def main(argv=None):
 
     set_seed(0)
     device = args.device
-    Distance, GotenNetWrapper = _import_gotennet()
 
     n_ic = ATOM_IC_WIDTH(16)
-    backbone = GotenNetWrapper(
-        n_atom_basis=64, n_interactions=2, n_ic_feats=n_ic,
-        max_num_neighbors=16)
+    backbone = _fresh_backbone(n_atom_basis=64, n_interactions=2,
+                               n_ic_feats=n_ic, max_num_neighbors=16)
     check("ic_proj 已挂载（fork 增量）",
           getattr(backbone, "n_ic_feats", 0) == n_ic
           and hasattr(backbone, "ic_proj"))
