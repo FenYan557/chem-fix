@@ -1,6 +1,6 @@
 #!/bin/bash
 # M3D 七片 -> 单 cache 全链（3090，builder venv，SSSR 确定性红线）
-set -uo pipefail
+set -euo pipefail
 cd /home/lichongrong/chem-fix
 PY=/mnt/data/yangsensen/envs/yangsensen/bin/python
 echo "==== concat 7 shards ===="

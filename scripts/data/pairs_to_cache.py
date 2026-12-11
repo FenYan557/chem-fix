@@ -336,8 +336,11 @@ def build_plan(mol, rec, pos):
 
 # ---------------------------------------------------------------- 单分子
 def convert_one(args):
-    rec, gap_scale = args
+    """入参是**原始 jsonl 行字符串**（json 解析在 worker 内做，主进程不
+    囤积记录——2.3M×16 构象的 M3D 全量解析曾把 62GB 内存打爆被 OOM kill）。"""
+    line, gap_scale = args
     try:
+        rec = json.loads(line)
         z, pos, bonds = rec["z"], rec["pos"], rec["bonds"]
         mol = rebuild_mol(z, bonds)
         if mol is None:
@@ -510,28 +513,31 @@ def main():
     gap_scale = HA_TO_MEV if args.gap_unit == "ha" else 1000.0
     t0 = time.time()
     op = gzip.open if args.pairs.endswith(".gz") else open
-    records = []
-    with op(args.pairs, "rt", encoding="utf-8") as fh:
-        for i, line in enumerate(fh):
-            if args.limit is not None and i >= args.limit:
-                break
-            records.append(json.loads(line))
-    print(f"[info] 读取 {len(records)} 条 ({time.time()-t0:.0f}s)", flush=True)
+
+    def iter_lines():
+        """流式读行：主进程内存里只有在飞批次，不囤全量记录。"""
+        with op(args.pairs, "rt", encoding="utf-8") as fh:
+            for i, line in enumerate(fh):
+                if args.limit is not None and i >= args.limit:
+                    break
+                yield line
 
     counters = {"mol_fail": 0, "n_planes": 0, "tau_mismatch": 0,
                 "side_ambiguous": 0, "ring_missing": 0,
                 "degenerate_axis": 0, "order_cycle": 0}
     rows = []
-    jobs = ((r, gap_scale) for r in records)
+    jobs = ((line, gap_scale) for line in iter_lines())
     t0 = time.time()
+    n_in = 0
     if args.workers > 1:
         with Pool(args.workers) as pool:
             for i, (row, cnt) in enumerate(
-                    pool.imap(convert_one, jobs, chunksize=256)):
+                    pool.imap(convert_one, jobs, chunksize=64)):
                 for k, v in cnt.items():
                     counters[k] = counters.get(k, 0) + v
                 if row is not None:
                     rows.append(row)
+                n_in = i + 1
                 if (i + 1) % 20000 == 0:
                     print(f"[info] {i+1} 条 ({(i+1)/(time.time()-t0):.0f}/s)",
                           flush=True)
@@ -541,10 +547,11 @@ def main():
                 counters[k] = counters.get(k, 0) + v
             if row is not None:
                 rows.append(row)
+            n_in = i + 1
             if (i + 1) % 5000 == 0:
                 print(f"[info] {i+1} 条 ({(i+1)/(time.time()-t0):.0f}/s)",
                       flush=True)
-    print(f"[info] 转换完成 {len(rows)}/{len(records)} "
+    print(f"[info] 转换完成 {len(rows)}/{n_in} "
           f"({time.time()-t0:.0f}s) counters={counters}", flush=True)
 
     write_cache(rows, args.cache_out)
@@ -554,7 +561,7 @@ def main():
     print(f"[info] cache -> {args.cache_out}  plans -> {args.plans_out}",
           flush=True)
 
-    stats = {"input": os.path.abspath(args.pairs), "n_in": len(records),
+    stats = {"input": os.path.abspath(args.pairs), "n_in": n_in,
              "n_out": len(rows), "gap_unit": args.gap_unit,
              "counters": counters,
              "tau_tol_deg": TAU_TOL_DEG,
